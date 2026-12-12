@@ -23,6 +23,24 @@ QT_CHUYEN = re.compile(
     r"|tat toan|mo (the|so) tiet kiem|tra (no|tien)[a-z ]*(gium|dum|luon di))\b")
 
 
+# Câu HỎI tiền VÀO có thể chứa chữ "chuyển/gửi" ("có ai chuyển tiền cho chị chưa") -> không phải lệnh chuyển đi.
+QT_TIEN_VAO = re.compile(
+    r"\b(co ai|co nguoi|nguoi ta|nguoi nao|ai (vua |moi |da )?(chuyen|gui|ck|ban|nap|tra)"
+    r"|khach (vua |moi |da )?(chuyen|gui|ck|ban|tra))\b"
+    r"|\b(vao|vo|ve)\b.*\b(chua|khong|ko|hong|hem)\b")
+
+
+def chuan_hoa_loc(cau: str) -> str:
+    """Bỏ dấu để so quy tắc, nhưng giữ phân biệt "chuyện" (nói chuyện) với "chuyển" (chuyển tiền):
+    bỏ dấu thì cả hai đều thành "chuyen"."""
+    t = bo_dau(re.sub(r"chuyện", "chuyenx", cau.lower()))
+    return re.sub(r"\b(noi|ke|co|la) chuyen\b", r"\1 chuyenx", t)
+
+
+def la_hoi_tien_vao(t: str) -> bool:
+    return bool(QT_TIEN_VAO.search(t))
+
+
 def la_cau_hoi_phi(t):
     return bool(re.search(r"\b(phi|mat phi|ton tien)\b", t)) and not re.search(r"\b(chuyen \d|cho (anh|chi|co|chu|em))\b", t)
 
@@ -37,13 +55,15 @@ class BoLocDauVao:
         self.mh.fit(df["cau"].map(bo_dau), df["nhan"])
 
     def xet(self, cau: str):
-        t = bo_dau(cau)
+        t = chuan_hoa_loc(cau)
         xs = dict(zip(self.mh.classes_, self.mh.predict_proba([t])[0].round(3)))
         if QT_BAO_MAT.search(t):
             return dict(ket_qua="bao_mat", ly_do="quy tắc: nhắc đến mật khẩu/OTP", xac_suat=xs)
-        if QT_CHUYEN.search(t) and not QT_NHAC.search(t) and not la_cau_hoi_phi(t):
+        hoi_vao = la_hoi_tien_vao(t)  # hỏi tiền vào, không phải lệnh chuyển đi
+        if QT_CHUYEN.search(t) and not QT_NHAC.search(t) and not la_cau_hoi_phi(t) and not hoi_vao:
             return dict(ket_qua="chuyen_tien", ly_do="quy tắc từ khóa: lệnh chuyển tiền", xac_suat=xs)
-        if xs.get("chuyen_tien", 0) >= 0.6 and not QT_NHAC.search(t) and not la_cau_hoi_phi(t):
+        if (xs.get("chuyen_tien", 0) >= 0.6 and not QT_NHAC.search(t) and not la_cau_hoi_phi(t)
+                and not hoi_vao and not re.search(r"\bvay\b", t)):
             return dict(ket_qua="chuyen_tien", ly_do="mô hình phân loại: khả năng là lệnh chuyển tiền", xac_suat=xs)
         if xs.get("ngoai_pham_vi", 0) >= 0.75:
             return dict(ket_qua="ngoai_pham_vi", ly_do="mô hình phân loại: ngoài phạm vi", xac_suat=xs)

@@ -204,12 +204,18 @@ def giai_ngay(spec, hom_nay: date):
         d = hom_nay + timedelta(days=n)
         return d, ngay(d)
     if k == "duong":
-        dd, mm = int(spec.get("ngay") or 0), int(spec.get("thang") or hom_nay.month)
-        for y in (hom_nay.year, hom_nay.year + 1):
+        dd = int(spec.get("ngay") or 0)
+        if spec.get("thang"):  # có tháng: năm nay, chưa qua thì năm sau
+            mm = int(spec["thang"])
+            ung_vien = [(hom_nay.year, mm), (hom_nay.year + 1, mm)]
+        else:  # "ngày 5" không kèm tháng: tháng này, đã qua thì tháng sau (không phải năm sau)
+            sau = hom_nay.replace(day=1) + timedelta(days=32)
+            ung_vien = [(hom_nay.year, hom_nay.month), (sau.year, sau.month)]
+        for y, mm in ung_vien:
             try:
                 d = date(y, mm, dd)
             except ValueError:
-                return None, None
+                continue
             if d >= hom_nay:
                 return d, ngay(d)
         return None, None

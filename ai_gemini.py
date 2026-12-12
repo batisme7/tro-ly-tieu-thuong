@@ -196,8 +196,12 @@ class GeminiAI:
             return dict(self.bo_nho[khoa], tu_bo_nho=True)
         kq = doc_json(self._goi(cau_da_che, HD_Y_DINH, True, cho_toi_da))
         ds = [y for y in kq.get("y_dinh", []) if isinstance(y, dict) and y.get("loai") in Y_DINH_HOP_LE][:3]
-        kq = dict(y_dinh=ds or [{"loai": "khong_ro", "tham_so": {}}],
-                  do_tin_cay=float(kq.get("do_tin_cay") or 0.5), hoi_lai=kq.get("hoi_lai"))
+        try:
+            dtc = float(kq.get("do_tin_cay") if kq.get("do_tin_cay") is not None else 0.5)
+        except (TypeError, ValueError):  # mô hình trả chữ ("cao") thay vì số
+            dtc = 0.5
+        kq = dict(y_dinh=ds or [{"loai": "khong_ro", "tham_so": {}}], do_tin_cay=dtc,
+                  hoi_lai=kq.get("hoi_lai") if isinstance(kq.get("hoi_lai"), str) else None)
         self.bo_nho[khoa] = kq
         return kq
 

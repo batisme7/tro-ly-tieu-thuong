@@ -60,11 +60,16 @@ def doc_ngay(t: str):
     if m and ("am" in t.split() or m.group(2) in ("chap", "gieng") or "mung" in t):
         th = {"chap": 12, "gieng": 1}.get(m.group(2)) or int(m.group(2))
         return {"kieu": "am", "ngay": int(m.group(1)), "thang": th}
+    m_th = re.search(r"\bthang (gieng|chap|\d{1,2})\b", t)  # "rằm tháng Giêng", "mùng 10 tháng 3"
+    th_am = None
+    if m_th:
+        th_am = {"chap": 12, "gieng": 1}.get(m_th.group(1)) or int(m_th.group(1))
+        th_am = th_am if 1 <= th_am <= 12 else None
     m = re.search(r"mung (\d{1,2})", t)
     if m:
-        return {"kieu": "am", "ngay": int(m.group(1)), "thang": None}
+        return {"kieu": "am", "ngay": int(m.group(1)), "thang": th_am}
     if re.search(r"\bram\b", t):
-        return {"kieu": "am", "ngay": 15, "thang": None}
+        return {"kieu": "am", "ngay": 15, "thang": th_am}
     if "chu nhat" in t:
         return {"kieu": "thu", "thu": 8}
     m = re.search(r"\bthu (hai|ba|tu|nam|sau|bay|[2-7])\b", t)
@@ -86,14 +91,15 @@ def doc_nguoi_nhan(cau_goc: str):
 
 
 def phan_tich(cau: str):
-    from an_toan import QT_CHUYEN, QT_NHAC, la_cau_hoi_phi
+    from an_toan import QT_CHUYEN, QT_NHAC, chuan_hoa_loc, la_cau_hoi_phi, la_hoi_tien_vao
     t = bo_dau(cau)
+    t_loc = chuan_hoa_loc(cau)
     ds = []
-    if QT_CHUYEN.search(t) and not QT_NHAC.search(t) and not la_cau_hoi_phi(t):
+    if QT_CHUYEN.search(t_loc) and not QT_NHAC.search(t_loc) and not la_cau_hoi_phi(t_loc) and not la_hoi_tien_vao(t_loc):
         return _kq([("chuyen_tien", {})])
     if re.search(r"vi sao|tai sao|sao lai goi y", t):
         return _kq([("vi_sao_goi_y", {})])
-    if re.search(r"vay (duoc|toi da|bao nhieu duoc)|han muc|duyet|du dieu kien vay|cho (toi|tui|chi|em) vay", t):
+    if re.search(r"vay (duoc|toi da|bao nhieu duoc)|han muc|duyet|du dieu kien vay|cho (toi|tui|chi|em) vay|(muon|can|xin) vay|vay them", t):
         return _kq([("han_muc_vay", {})])
     if re.search(r"hen can bo|gap can bo|can bo tin dung", t):
         return _kq([("hen_can_bo", {})])
@@ -104,6 +110,7 @@ def phan_tich(cau: str):
             return _kq([("huy_nhac", {})])
         viec = re.sub(r"^.*?\bnhắc\b\s*(tui|tôi|chị|em|anh|cô|giúp|dùm|giùm)?\s*", "", cau, flags=re.I).strip(" ?.!")
         viec = re.sub(r"\s*\d+[\d.,]*\s*(k|ngàn|nghìn|ngan|triệu|trieu|tr|củ|xị|lít|chai)\b.*$", "", viec, flags=re.I).strip() or viec
+        viec = re.sub(r"^(ngày mai|ngày mốt|sáng mai|chiều mai|tối mai|mai|mốt|hôm nay|tối nay)\s+", "", viec, flags=re.I) or viec
         return _kq([("dat_nhac", {"ngay": doc_ngay(t), "so_tien": doc_so_tien(t), "nguoi_nhan": doc_nguoi_nhan(cau),
                                   "viec": viec or "việc đã hẹn"})])
     if re.search(r"lich nhac|nhac gi|nhac nao", t):
@@ -112,13 +119,15 @@ def phan_tich(cau: str):
         return _kq([("gap_nhan_vien", {})])
     if re.search(r"\bthue\b", t) and not re.search(r"tien vao|nguong|ban duoc|tong", t):
         return _kq([("tu_van_thue", {})])
-    if re.search(r"tra no|khoan vay|du no|con no|lai suat|ky tra|han tra|tra (tre|cham)|qua han|tra truoc", t):
+    if re.search(r"tiet kiem|lai suat tien gui|gui tien co lai", t):
+        return _kq([("ngoai_pham_vi", {})])
+    if re.search(r"tra no|khoan vay|du no|con no|lai suat|ky tra|han tra|tra (tre|cham)|qua han|tra truoc|truoc han|tat toan|\btre \d+ ngay|tre han", t):
         if re.search(r"(tra|ky|han)[a-z ]{0,20}(bao nhieu|nhieu|ngay may|khi nao|luc nao)|thang nay tra|ky toi|ky nay", t):
             ds.append(("khoan_vay", {"hoi": "ky_tra_toi", "so_ngay_tre": None}))
         if re.search(r"tre|cham|qua han", t):
             m = re.search(r"(\d+)\s*ngay", t)
             ds.append(("khoan_vay", {"hoi": "tre_han", "so_ngay_tre": int(m.group(1)) if m else None}))
-        if re.search(r"tra truoc|tat toan", t):
+        if re.search(r"tra (no )?truoc|truoc han|tat toan", t):
             ds.append(("khoan_vay", {"hoi": "tra_truoc_han", "so_ngay_tre": None}))
         if re.search(r"du no|con no", t):
             ds.append(("khoan_vay", {"hoi": "du_no", "so_ngay_tre": None}))
@@ -131,7 +140,8 @@ def phan_tich(cau: str):
     so = doc_so_tien(t)
     if not so and re.search(r"ban duoc|tien vao duoc|tong ket|thu duoc|doanh so|(nam|tuan|thang) (nay|truoc).*(duoc|bao nhieu|nhieu)", t):
         return _kq([("tong_ket", {"ky": doc_ky(t), "hoi_thue": bool(re.search(r"\bthue\b", t))})])
-    if re.search(r"\b(vao|vo|ve|toi)\b.*\b(chua|khong|ko|hong)\b|co (ai|khoan).*(chuyen|vao|vo)|khoan .* (vao|vo)", t) or (
+    if re.search(r"\b(vao|vo|ve|toi)\b.*\b(chua|khong|ko|hong)\b|co (ai|khoan|nguoi).*(chuyen|gui|vao|vo)|khoan .* (vao|vo)"
+                 r"|\bai (vua |moi |da )?(chuyen|gui|ck|ban)\b", t) or (
             so and re.search(r"\b(vao|vo|ve|chua)\b", t)):
         return _kq([("tra_tien_vao", {"so_tien": so, "khung": doc_khung(t)})])
     if re.search(r"ban duoc|duoc (bao nhieu|nhieu|bn)|tong ket|tien vao|thu duoc|doanh so", t):

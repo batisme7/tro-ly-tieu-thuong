@@ -2,6 +2,7 @@
 (1) giọng nói -> chữ (ở giao diện), (2) bộ lọc đầu vào, (3) che định danh + mô hình ngôn ngữ hiểu ý định,
 (4) gọi hàm CHỈ ĐỌC, (5) ghép câu trả lời theo mẫu cố định, kiểm tra tự động (không link, số khớp nguồn)."""
 import json
+import re
 import time
 import uuid
 from datetime import date, datetime, timedelta
@@ -9,7 +10,8 @@ from datetime import date, datetime, timedelta
 import an_toan
 import nghiep_vu as nv
 from du_lieu import HO_MAU
-from y_dinh_du_phong import phan_tich
+from tri_thuc import bo_dau
+from y_dinh_du_phong import doc_so_tien, phan_tich
 
 CHAO = ("Chào {goi} {ten}! Em là **trợ lý AI** của Ngân hàng Demo (không phải nhân viên thật). "
         "Em chỉ xem thông tin giúp {goi}: **không chuyển tiền** trong Zalo, **không bao giờ hỏi mật khẩu hay mã OTP**, "
@@ -31,6 +33,65 @@ def ngay_lam_viec_ke(now: datetime):
     while d.isoweekday() == 7:
         d += timedelta(days=1)
     return d
+
+
+KY_HOP_LE = {"hom_nay", "sang_nay", "chieu_nay", "hom_qua", "tuan_nay", "tuan_truoc", "thang_nay", "thang_truoc", "nam_nay"}
+HOI_VAY_HOP_LE = {"ky_tra_toi", "du_no", "tre_han", "tra_truoc_han", "lai_suat"}
+
+
+def _so_nguyen(x):
+    """Ép về số nguyên; chấp nhận "150000", "150k", "3 triệu". Không đọc được thì None."""
+    if isinstance(x, bool) or x is None:
+        return None
+    if isinstance(x, (int, float)):
+        return int(x)
+    if isinstance(x, str):
+        t = bo_dau(x).strip()
+        if re.fullmatch(r"\d+", t):
+            return int(t)
+        return doc_so_tien(t)
+    return None
+
+
+def _lam_sach_moc(d, khoa_so):
+    """Mốc ngày/khung giờ phải là dict; các trường số phải ép được về số nguyên."""
+    if not isinstance(d, dict) or not isinstance(d.get("kieu"), str):
+        return None
+    d = dict(d)
+    for k in khoa_so:
+        if k in d and d[k] is not None:
+            v = _so_nguyen(d[k])
+            if v is None:
+                return None
+            d[k] = v
+    return d
+
+
+def lam_sach_y_dinh(ds):
+    """Mô hình ngôn ngữ có thể trả sai kiểu ("150k", "thứ Sáu" thay vì số/đối tượng). Làm sạch trước khi gọi hàm,
+    trường nào hỏng thì bỏ (để trợ lý hỏi lại) chứ không để ứng dụng báo lỗi."""
+    out = []
+    for y in ds or []:
+        if not isinstance(y, dict):
+            continue
+        p = y.get("tham_so") if isinstance(y.get("tham_so"), dict) else {}
+        p = dict(p)
+        for k in ("so_tien", "so_ngay_tre"):
+            if k in p:
+                p[k] = _so_nguyen(p[k])
+        if "khung" in p:
+            p["khung"] = _lam_sach_moc(p["khung"], ("so_phut", "so_gio", "gio", "phut"))
+        if "ngay" in p:
+            p["ngay"] = _lam_sach_moc(p["ngay"], ("thu", "so_ngay", "ngay", "thang"))
+        if "ky" in p and p["ky"] not in KY_HOP_LE:
+            p["ky"] = "hom_nay"
+        if "hoi" in p and p["hoi"] not in HOI_VAY_HOP_LE:
+            p["hoi"] = "ky_tra_toi"
+        for k in ("nguoi_nhan", "viec", "cau_hoi"):
+            if k in p and p[k] is not None and not isinstance(p[k], str):
+                p[k] = str(p[k])
+        out.append(dict(y, tham_so=p))
+    return out or [{"loai": "khong_ro", "tham_so": {}}]
 
 
 def trang_thai_moi():
@@ -80,9 +141,22 @@ class TroLy:
             vet.append(("3b. Mô hình ngôn ngữ", f"Lỗi/hết lượt gọi → chuyển sang bộ hiểu ý định dự phòng. ({loi})"))
         vet.append((f"3b. Hiểu ý định – {nguon_yd} ({int((time.time() - t_ai) * 1000)} ms)", kq))
         if kq.get("do_tin_cay", 1) < 0.5 or kq["y_dinh"][0]["loai"] == "khong_ro":
-            hoi = kq.get("hoi_lai") or f"Dạ em chưa nghe rõ ý {g}. {G} nói lại giúp em, ví dụ: “sáng giờ bán được nhiêu”, “khoản 150 ngàn vô chưa”, “thứ Sáu nhắc trả mối rau 3 triệu” nha."
+            hoi = kq.get("hoi_lai") if isinstance(kq.get("hoi_lai"), str) and kq.get("hoi_lai") else None
+            hoi = hoi or f"Dạ em chưa nghe rõ ý {g}. {G} nói lại giúp em, ví dụ: “sáng giờ bán được nhiêu”, “khoản 150 ngàn vô chưa”, “thứ Sáu nhắc trả mối rau 3 triệu” nha."
             return self._kq(hoi, [], vet, t0, kq["y_dinh"], nguon_yd)
-        return self._tra_loi(kq["y_dinh"], ma, now, tt, vet, t0, cau, nguon_yd=nguon_yd)
+        try:
+            return self._tra_loi(kq["y_dinh"], ma, now, tt, list(vet), t0, cau, nguon_yd=nguon_yd)
+        except Exception as e:  # noqa: BLE001 – không để ứng dụng báo lỗi đỏ trước mặt khách
+            vet.append(("4. Lỗi khi gọi hàm", f"{type(e).__name__}: {str(e)[:100]} → thử lại bằng bộ hiểu ý định dự phòng."))
+            try:
+                kq2 = phan_tich(cau)
+                if kq2["y_dinh"][0]["loai"] != "khong_ro":
+                    return self._tra_loi(lam_sach_y_dinh(kq2["y_dinh"]), ma, now, tt, vet, t0, cau,
+                                         nguon_yd="bộ dự phòng (sau lỗi)")
+            except Exception as e2:  # noqa: BLE001
+                vet.append(("4. Bộ dự phòng cũng lỗi", f"{type(e2).__name__}: {str(e2)[:100]}"))
+            return self._kq(f"Dạ em chưa xử lý được câu này. {G} nói lại cách khác giúp em, hoặc em chuyển nhân viên hỗ trợ {g} nha.",
+                            [], vet, t0, kq["y_dinh"], nguon_yd)
 
     def hieu_y_dinh(self, cau, loc, dung_ai=True, cho_toi_da=8.0):
         """Bước 3, dùng chung cho khung chat và trang đo kiểm. Trả (kết quả, nguồn, câu đã che, bảng mã, lỗi)."""
@@ -98,7 +172,11 @@ class TroLy:
         if kq is None:
             kq = phan_tich(cau)
             nguon = "bộ dự phòng (quy tắc)"
-        kq = dict(kq, y_dinh=an_toan.tra_lai_dinh_danh(kq["y_dinh"], bang))
+        try:
+            dtc = float(kq.get("do_tin_cay", 1))
+        except (TypeError, ValueError):
+            dtc = 0.5
+        kq = dict(kq, do_tin_cay=dtc, y_dinh=lam_sach_y_dinh(an_toan.tra_lai_dinh_danh(kq.get("y_dinh"), bang)))
         if loc["ket_qua"] == "ngoai_pham_vi" and all(y["loai"] in ("khong_ro", "ngoai_pham_vi") for y in kq["y_dinh"]):
             kq["y_dinh"] = [{"loai": "ngoai_pham_vi", "tham_so": {}}]
         return kq, nguon, da_che, bang, loi
@@ -108,7 +186,7 @@ class TroLy:
         h = HO_MAU[ma]
         g, G = h["goi"], viet_hoa(h["goi"])
         gd = self.gd[self.gd["ho"] == ma]
-        doan, nut, ket_qua_ham = [], [], []
+        doan, nut, ket_qua_ham, nguon_them = [], [], [], []
 
         # tầng 3: hỏi khoản vay khi chưa xác thực -> giữ câu hỏi, nhắn mở app
         can_t3 = any(y["loai"] == "khoan_vay" for y in ds_y_dinh)
@@ -138,11 +216,15 @@ class TroLy:
                 hoi = p.get("hoi") or "ky_tra_toi"
                 r = nv.thong_tin_vay(ma, now.date(), hoi, p.get("so_ngay_tre"))
                 ket_qua_ham.append(("thong_tin_vay", dict(hoi=hoi, so_ngay_tre=p.get("so_ngay_tre")), r))
+                if r.get("lai_suat"):
+                    nguon_them.append(f"{r['lai_suat'] * 100:.1f}".replace(".", ","))
+                if r.get("tra_truoc"):
+                    nguon_them.append(f"{r['tra_truoc']['ty_le'] * 100:.1f}".replace(".", ","))
                 txt, n2 = self._m_vay(r, g, G)
                 doan.append(txt)
                 nut += n2
             elif loai == "dieu_khoan_phi":
-                txt = self._m_dieu_khoan(p.get("cau_hoi") or cau, g, vet)
+                txt = self._m_dieu_khoan(p.get("cau_hoi") or cau, g, vet, nguon_them)
                 doan.append(txt)
             elif loai == "dat_nhac":
                 d, mo_ta = nv.giai_ngay(p.get("ngay"), now.date())
@@ -187,17 +269,21 @@ class TroLy:
                 doan.append(txt)
                 nut += n2
             elif loai == "chao_hoi":
-                doan.append(f"Dạ em đây! {G} cần xem tiền vào, tổng kết, khoản vay hay đặt lời nhắc ạ?")
+                if re.search(r"cam on|thank|cam ou", bo_dau(cau)):
+                    doan.append(f"Dạ không có chi ạ! {G} cần gì cứ nhắn em nha.")
+                else:
+                    doan.append(f"Dạ em đây! {G} cần xem tiền vào, tổng kết, khoản vay hay đặt lời nhắc ạ?")
         for ten, tham_so, r in ket_qua_ham:
             vet.append((f"4. Hàm CHỈ ĐỌC: {ten}", dict(tham_so=tham_so, ket_qua=r)))
         txt = "\n\n".join(x for x in doan if x)
-        return self._kq(txt, nut, vet, t0, ds_y_dinh, nguon_yd, ket_qua_ham)
+        return self._kq(txt, nut, vet, t0, ds_y_dinh, nguon_yd, ket_qua_ham, nguon_them)
 
-    def _kq(self, txt, nut, vet, t0, y_dinh, nguon_yd="", ket_qua_ham=None):
+    def _kq(self, txt, nut, vet, t0, y_dinh, nguon_yd="", ket_qua_ham=None, nguon_them=None):
         txt, co_link = an_toan.loai_link(txt)
         nguon = json.dumps([r for _, _, r in (ket_qua_ham or [])], default=str, ensure_ascii=False)
         nguon += " " + " ".join(nv.tien(x) for x in _cac_so_nguyen(ket_qua_ham))
         nguon += " " + " ".join(nv.tien_lam_tron(x) for x in _cac_so_nguyen(ket_qua_ham))
+        nguon += " " + " ".join(nguon_them or [])
         nguon += " 150% 10%/năm 10 ngày 30 ngày 4.1 4.3 5.1 6.1 6.2 6.3 6.4 7.2 1 2 3 4 5 6 17 7:30 8 12 1,2 0,5 6 tuần"
         dung, la = an_toan.kiem_tra_so(_bo_markdown(txt), nguon + " " + json.dumps(y_dinh, ensure_ascii=False))
         vet.append(("5. Ghép câu trả lời theo mẫu cố định + kiểm tra tự động",
@@ -279,8 +365,10 @@ class TroLy:
             return f"Khoản vay đang ở tháng thứ {t['thang_thu']}, phí trả trước hạn là **{tl}% số tiền trả trước** (Biểu phí Mục 1, Hợp đồng Điều 5.1).", nut
         return f"Dạ em chưa có thông tin đó về khoản vay của {g}.", nut
 
-    def _m_dieu_khoan(self, cau_hoi, g, vet):
+    def _m_dieu_khoan(self, cau_hoi, g, vet, nguon_them=None):
         ds = self.kho.tim(cau_hoi, k=3)
+        if nguon_them is not None:  # điều khoản được trích là nguồn hợp lệ cho bước kiểm tra số liệu
+            nguon_them += [d["ma"] + " " + d["noi_dung"] for d in ds]
         vet.append(("4. Truy xuất có dẫn nguồn (RAG) trên hợp đồng mẫu + biểu phí", [dict(ma=d["ma"], diem=round(d["diem"], 2)) for d in ds]))
         if not ds:
             return f"Dạ em chưa tìm thấy điều khoản phù hợp. Em chuyển câu hỏi cho nhân viên giúp {g} nhé."
