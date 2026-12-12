@@ -1,0 +1,7 @@
+streamlit>=1.45
+google-genai>=1.0
+scikit-learn>=1.4
+pandas>=2.0
+numpy>=1.26
+altair>=5
+tzdata
