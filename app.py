@@ -6,6 +6,7 @@ import json
 import os
 import time as _time
 import uuid
+from types import SimpleNamespace
 from datetime import date, datetime, time, timedelta
 
 import altair as alt
@@ -16,6 +17,7 @@ import streamlit as st
 import an_toan
 from ai_gemini import GeminiAI, LoiAI, Y_DINH_HOP_LE, mime_am_thanh
 from an_toan import BoLocDauVao
+from giao_dien_dien_thoai import ve_dien_thoai
 from du_lieu import HO_MAU, TZ, CauHinhDemo, sinh_giao_dich, sinh_ho_tong_hop
 from phan_cum import MoHinhCum
 from tri_thuc import KhoDieuKhoan
@@ -153,6 +155,8 @@ with st.sidebar:
     c1, c2 = st.columns(2)
     hom_nay = c1.date_input("Ngày mô phỏng", value=hom_nay_vn, format="DD/MM/YYYY")
     gio_demo = c2.time_input("Giờ mô phỏng", value=time(9, 45), step=300)
+    dien_thoai = st.toggle("📱 Giao diện điện thoại", value=True,
+                           help="Mô phỏng khung chat trên điện thoại. Tắt để về giao diện gốc; phần xử lý phía sau giống hệt nhau.")
     minh_bach = st.toggle("🔍 Chế độ minh bạch (cho BGK)", value=True,
                           help="Hiện từng bước: ý định, tham số, hàm được gọi, kết quả. Người dùng thật không thấy phần này.")
     du_phong = st.toggle("📴 Chế độ dự phòng (không gọi AI)", value=False,
@@ -292,11 +296,11 @@ def bam_nut(tin, nut):
         them_bot(dict(tra_loi=f"Trợ lý đã hoạt động lại. {G} cần em giúp gì nữa không ạ?"))
 
 
-def ve_vet(vet):
+def ve_vet(vet, mo=False):
     for buoc, nd in vet:
         st.markdown(f"**{buoc}**")
         if isinstance(nd, (dict, list)):
-            st.json(json.loads(json.dumps(nd, default=str, ensure_ascii=False)), expanded=False)
+            st.json(json.loads(json.dumps(nd, default=str, ensure_ascii=False)), expanded=1 if mo else False)
         else:
             st.caption(str(nd))
 
@@ -312,57 +316,63 @@ tab_chat, tab_cum, tab_do, tab_gt = st.tabs(["💬 Trợ lý", "📊 Phân cụm
 
 # ---------------------------------------------------------------- TAB 1: khung chat
 with tab_chat:
-    st.markdown(f"<div class='zalo-dau'>🏦 Ngân hàng Demo · Trợ lý Tiểu thương ✔️ <small>Tài khoản chính thức đã xác thực (mô phỏng) · "
-                f"đang trò chuyện với {H['ten']} – {H['nghe']} · {now.strftime('%H:%M %d/%m/%Y')}</small></div>", unsafe_allow_html=True)
-    khung = st.container(height=520)
-    with khung:
-        for tin in ds_tin():
-            with st.chat_message(tin["vai"], avatar="🧑‍🍳" if tin["vai"] == "user" else "🏦"):
-                st.markdown(tin["noi_dung"])
-                if tin.get("am_thanh"):
-                    st.audio(tin["am_thanh"])
-                if tin["vai"] == "assistant":
-                    da_bam = tin.get("da_bam") or []
-                    con_lai = [] if set(da_bam) & KHOA_TAT_CA else [n for n in tin.get("nut", []) if n["id"] not in da_bam]
-                    if con_lai:
-                        cot = st.columns(len(con_lai))
-                        for c, n in zip(cot, con_lai):
-                            if c.button(n["nhan"], key=f"nut_{tin['id']}_{n['id']}"):
-                                bam_nut(tin, n)
-                                st.rerun()
-                    if minh_bach and tin.get("vet"):
-                        with st.expander(f"🔍 Chế độ minh bạch – các bước xử lý" + (f" · {tin['ms']} ms" if tin.get("ms") else "")):
-                            ve_vet(tin["vet"])
+    if dien_thoai:
+        ve_dien_thoai(SimpleNamespace(
+            ma=ma, H=H, now=now, minh_bach=minh_bach, cau_goi_y=CAU_GOI_Y[ma], KHOA_TAT_CA=KHOA_TAT_CA,
+            ds_tin=ds_tin, them_khach=them_khach, xu_ly_chu=xu_ly_chu, xu_ly_am_thanh=xu_ly_am_thanh,
+            bam_nut=bam_nut, ve_vet=ve_vet))
+    else:
+        st.markdown(f"<div class='zalo-dau'>🏦 Ngân hàng Demo · Trợ lý Tiểu thương ✔️ <small>Tài khoản chính thức đã xác thực (mô phỏng) · "
+                    f"đang trò chuyện với {H['ten']} – {H['nghe']} · {now.strftime('%H:%M %d/%m/%Y')}</small></div>", unsafe_allow_html=True)
+        khung = st.container(height=520)
+        with khung:
+            for tin in ds_tin():
+                with st.chat_message(tin["vai"], avatar="🧑‍🍳" if tin["vai"] == "user" else "🏦"):
+                    st.markdown(tin["noi_dung"])
+                    if tin.get("am_thanh"):
+                        st.audio(tin["am_thanh"])
+                    if tin["vai"] == "assistant":
+                        da_bam = tin.get("da_bam") or []
+                        con_lai = [] if set(da_bam) & KHOA_TAT_CA else [n for n in tin.get("nut", []) if n["id"] not in da_bam]
+                        if con_lai:
+                            cot = st.columns(len(con_lai))
+                            for c, n in zip(cot, con_lai):
+                                if c.button(n["nhan"], key=f"nut_{tin['id']}_{n['id']}"):
+                                    bam_nut(tin, n)
+                                    st.rerun()
+                        if minh_bach and tin.get("vet"):
+                            with st.expander(f"🔍 Chế độ minh bạch – các bước xử lý" + (f" · {tin['ms']} ms" if tin.get("ms") else "")):
+                                ve_vet(tin["vet"])
 
-    st.markdown("<span class='nho'>Câu hỏi gợi ý:</span>", unsafe_allow_html=True)
-    cot = st.columns(3)
-    for i, cau in enumerate(CAU_GOI_Y[ma]):
-        if cot[i % 3].button(cau, key=f"goi_y_{ma}_{i}"):
+        st.markdown("<span class='nho'>Câu hỏi gợi ý:</span>", unsafe_allow_html=True)
+        cot = st.columns(3)
+        for i, cau in enumerate(CAU_GOI_Y[ma]):
+            if cot[i % 3].button(cau, key=f"goi_y_{ma}_{i}"):
+                them_khach(cau)
+                xu_ly_chu(cau)
+                st.rerun()
+
+        c_mic, c_file = st.columns([1, 1])
+        with c_mic:
+            bg = st.audio_input("🎙️ Ghi âm câu hỏi (bấm để nói, bấm lần nữa để dừng)", key=f"mic_{ss.mic_ver}")
+            if bg is not None:
+                du_lieu = bg.getvalue()
+                if xu_ly_am_thanh(du_lieu, None):
+                    ss.mic_ver += 1
+                    st.rerun()
+        with c_file:
+            with st.expander("📁 Gửi file ghi âm có sẵn (phương án chính khi phòng thi ồn)"):
+                f = st.file_uploader("Chọn file .wav hoặc .mp3", type=["wav", "mp3", "ogg", "flac", "m4a", "aac"], key=f"file_{ma}")
+                if f is not None and st.button("Gửi tin thoại này", key=f"gui_file_{ma}"):
+                    ss.am_thanh_da_xu_ly.discard(hashlib.sha1(f.getvalue()).hexdigest())
+                    xu_ly_am_thanh(f.getvalue(), f.name)
+                    st.rerun()
+
+        cau = st.chat_input("Nhắn tin cho trợ lý…")
+        if cau:
             them_khach(cau)
             xu_ly_chu(cau)
             st.rerun()
-
-    c_mic, c_file = st.columns([1, 1])
-    with c_mic:
-        bg = st.audio_input("🎙️ Ghi âm câu hỏi (bấm để nói, bấm lần nữa để dừng)", key=f"mic_{ss.mic_ver}")
-        if bg is not None:
-            du_lieu = bg.getvalue()
-            if xu_ly_am_thanh(du_lieu, None):
-                ss.mic_ver += 1
-                st.rerun()
-    with c_file:
-        with st.expander("📁 Gửi file ghi âm có sẵn (phương án chính khi phòng thi ồn)"):
-            f = st.file_uploader("Chọn file .wav hoặc .mp3", type=["wav", "mp3", "ogg", "flac", "m4a", "aac"], key=f"file_{ma}")
-            if f is not None and st.button("Gửi tin thoại này", key=f"gui_file_{ma}"):
-                ss.am_thanh_da_xu_ly.discard(hashlib.sha1(f.getvalue()).hexdigest())
-                xu_ly_am_thanh(f.getvalue(), f.name)
-                st.rerun()
-
-    cau = st.chat_input("Nhắn tin cho trợ lý…")
-    if cau:
-        them_khach(cau)
-        xu_ly_chu(cau)
-        st.rerun()
 
 # ---------------------------------------------------------------- TAB 2: phân cụm
 with tab_cum:
