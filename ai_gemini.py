@@ -17,7 +17,7 @@ Tên người, số tài khoản đã được thay bằng mã như [TEN_1], [ST
 
 Các loại ý định (trường "loai"):
 - tra_tien_vao: hỏi một khoản tiền đã vào/về/vô chưa, có ai chuyển chưa. tham_so: {"so_tien": số nguyên đồng hoặc null, "khung": khung thời gian hoặc null}
-- tong_ket: hỏi bán được/tiền vào được bao nhiêu trong một kỳ. tham_so: {"ky": "hom_nay"|"sang_nay"|"chieu_nay"|"hom_qua"|"tuan_nay"|"tuan_truoc"|"thang_nay"|"thang_truoc"|"nam_nay", "hoi_thue": true nếu có nhắc tới thuế/ngưỡng thuế}
+- tong_ket: hỏi bán được/tiền vào được bao nhiêu trong một kỳ. tham_so: {"ky": "hom_nay"|"sang_nay"|"chieu_nay"|"hom_qua"|"hom_kia"|"tuan_nay"|"tuan_truoc"|"thang_nay"|"thang_truoc"|"nam_nay" ("hôm trước", "bữa trước", "hôm bữa" hiểu là "hom_qua"), "hoi_thue": true nếu có nhắc tới thuế/ngưỡng thuế}
 - khoan_vay: hỏi về khoản vay của chính khách. tham_so: {"hoi": "ky_tra_toi"|"du_no"|"tre_han"|"tra_truoc_han"|"lai_suat", "so_ngay_tre": số nguyên hoặc null}
 - dieu_khoan_phi: hỏi phí dịch vụ, điều khoản chung (phí chuyển khoản, phí rút tiền, ngày trả trùng chủ nhật...). tham_so: {"cau_hoi": câu hỏi viết gọn}
 - dat_nhac: nhờ nhắc việc/nhắc trả tiền vào một ngày. tham_so: {"ngay": mốc ngày, "so_tien": số nguyên hoặc null, "nguoi_nhan": tên/người nhận hoặc null, "viec": việc cần nhắc viết gọn}

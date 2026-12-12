@@ -11,7 +11,7 @@ import an_toan
 import nghiep_vu as nv
 from du_lieu import HO_MAU
 from tri_thuc import bo_dau
-from y_dinh_du_phong import doc_so_tien, phan_tich
+from y_dinh_du_phong import doc_khung, doc_ky_ro, doc_so_tien, phan_tich
 
 CHAO = ("Chào {goi} {ten}! Em là **trợ lý AI** của Ngân hàng Demo (không phải nhân viên thật). "
         "Em chỉ xem thông tin giúp {goi}: **không chuyển tiền** trong Zalo, **không bao giờ hỏi mật khẩu hay mã OTP**, "
@@ -35,7 +35,7 @@ def ngay_lam_viec_ke(now: datetime):
     return d
 
 
-KY_HOP_LE = {"hom_nay", "sang_nay", "chieu_nay", "hom_qua", "tuan_nay", "tuan_truoc", "thang_nay", "thang_truoc", "nam_nay"}
+KY_HOP_LE = {"hom_nay", "sang_nay", "chieu_nay", "hom_qua", "hom_kia", "tuan_nay", "tuan_truoc", "thang_nay", "thang_truoc", "nam_nay"}
 HOI_VAY_HOP_LE = {"ky_tra_toi", "du_no", "tre_han", "tra_truoc_han", "lai_suat"}
 
 
@@ -140,6 +140,22 @@ class TroLy:
         if loi:
             vet.append(("3b. Mô hình ngôn ngữ", f"Lỗi/hết lượt gọi → chuyển sang bộ hiểu ý định dự phòng. ({loi})"))
         vet.append((f"3b. Hiểu ý định – {nguon_yd} ({int((time.time() - t_ai) * 1000)} ms)", kq))
+        # Câu nối tiếp chỉ nêu mốc thời gian ("tao hỏi là hôm trước", "còn tuần trước?") sau câu hỏi tổng kết
+        # hoặc hỏi tiền vào → hiểu là hỏi lại câu đó cho mốc mới. Cả Gemini lẫn bộ dự phòng đều chỉ nhìn từng câu riêng lẻ nên cần bước này.
+        truoc = tt.get("y_dinh_truoc") if isinstance(tt.get("y_dinh_truoc"), dict) else {}
+        if (kq.get("do_tin_cay", 1) < 0.5 or kq["y_dinh"][0]["loai"] == "khong_ro") and truoc.get("loai") in ("tong_ket", "tra_tien_vao"):
+            t_bd = bo_dau(cau)
+            moi = None
+            if truoc["loai"] == "tong_ket" and doc_ky_ro(t_bd):
+                moi = {"loai": "tong_ket", "tham_so": {"ky": doc_ky_ro(t_bd), "hoi_thue": False}}
+            elif truoc["loai"] == "tra_tien_vao" and doc_khung(t_bd):
+                moi = {"loai": "tra_tien_vao", "tham_so": {"so_tien": (truoc.get("tham_so") or {}).get("so_tien"),
+                                                           "khung": doc_khung(t_bd)}}
+            if moi:
+                kq = dict(kq, y_dinh=[moi], do_tin_cay=0.7, hoi_lai=None)
+                nguon_yd += " + ngữ cảnh câu trước"
+                vet.append(("3c. Ghép ngữ cảnh", dict(ly_do=f"câu trước hỏi {truoc['loai']}, câu này chỉ nêu mốc thời gian",
+                                                      y_dinh=moi)))
         if kq.get("do_tin_cay", 1) < 0.5 or kq["y_dinh"][0]["loai"] == "khong_ro":
             hoi = kq.get("hoi_lai") if isinstance(kq.get("hoi_lai"), str) and kq.get("hoi_lai") else None
             hoi = hoi or f"Dạ em chưa nghe rõ ý {g}. {G} nói lại giúp em, ví dụ: “sáng giờ bán được nhiêu”, “khoản 150 ngàn vô chưa”, “thứ Sáu nhắc trả mối rau 3 triệu” nha."
@@ -183,6 +199,7 @@ class TroLy:
 
     # ------------------------------------------------------------------
     def _tra_loi(self, ds_y_dinh, ma, now, tt, vet, t0, cau, nguon_yd):
+        tt["y_dinh_truoc"] = dict(ds_y_dinh[0]) if ds_y_dinh else None  # để hiểu câu hỏi nối tiếp
         h = HO_MAU[ma]
         g, G = h["goi"], viet_hoa(h["goi"])
         gd = self.gd[self.gd["ho"] == ma]

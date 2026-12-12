@@ -59,7 +59,11 @@ def khung_thoi_gian(spec, now: datetime):
         g, p = int(spec.get("gio") or 0), int(spec.get("phut") or 0)
         return d0 + timedelta(hours=g, minutes=p), now, f"từ {g} giờ {p:02d}"
     if k == "hom_qua":
-        return d0 - timedelta(days=1), d0, "hôm qua"
+        hq = now.date() - timedelta(days=1)
+        return d0 - timedelta(days=1), d0, f"hôm qua ({hq.day}/{hq.month})"
+    if k == "hom_kia":
+        hk = now.date() - timedelta(days=2)
+        return d0 - timedelta(days=2), d0 - timedelta(days=1), f"hôm kia ({hk.day}/{hk.month})"
     return d0, now, "hôm nay"
 
 
@@ -90,7 +94,13 @@ def _ky(ky, now: datetime):
         lech = timedelta(days=1)
         return a, b, mt, a - lech, b - lech, "cùng giờ hôm qua"
     if ky == "hom_qua":
-        return d0 - timedelta(days=1), d0, "hôm qua", d0 - timedelta(days=2), d0 - timedelta(days=1), "hôm kia"
+        hq = d - timedelta(days=1)
+        return (d0 - timedelta(days=1), d0, f"hôm qua ({hq.day}/{hq.month})",
+                d0 - timedelta(days=2), d0 - timedelta(days=1), "hôm kia")
+    if ky == "hom_kia":
+        hk = d - timedelta(days=2)
+        return (d0 - timedelta(days=2), d0 - timedelta(days=1), f"hôm kia ({hk.day}/{hk.month})",
+                d0 - timedelta(days=3), d0 - timedelta(days=2), "ngày trước đó")
     if ky == "tuan_nay":
         a = d0 - timedelta(days=d.weekday())
         return a, now, "tuần này", a - timedelta(days=7), now - timedelta(days=7), "cùng kỳ tuần trước"

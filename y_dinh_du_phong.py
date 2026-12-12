@@ -40,19 +40,34 @@ def doc_khung(t: str):
         return {"kieu": "x_phut_truoc", "so_phut": 30}
     if "vua roi" in t or "moi day" in t:
         return {"kieu": "x_phut_truoc", "so_phut": 15}
-    for k, v in [("sang", "sang_nay"), ("chieu", "chieu_nay"), ("toi nay", "toi_nay"), ("hom qua", "hom_qua")]:
+    for k, v in [("sang", "sang_nay"), ("chieu", "chieu_nay"), ("toi nay", "toi_nay"), ("hom kia", "hom_kia"), ("hom qua", "hom_qua")]:
         if k in t:
             return {"kieu": v}
+    if re.search(HOM_TRUOC, t):
+        return {"kieu": "hom_qua"}
+    return None
+
+
+# "hôm trước", "bữa trước", "hôm bữa", "bữa qua": cách nói đời thường, hiểu là hôm qua (câu trả lời ghi rõ ngày để khách thấy)
+HOM_TRUOC = r"\b(hom|bua) (truoc|bua|qua)\b"
+
+
+def doc_ky_ro(t: str):
+    """Kỳ được nói rõ trong câu (t đã bỏ dấu); không có thì None."""
+    for k, v in [("tuan truoc", "tuan_truoc"), ("tuan nay", "tuan_nay"), ("thang truoc", "thang_truoc"),
+                 ("thang nay", "thang_nay"), ("nam nay", "nam_nay"), ("hom kia", "hom_kia"), ("hom qua", "hom_qua")]:
+        if k in t:
+            return v
+    if re.search(HOM_TRUOC, t):
+        return "hom_qua"
+    for k, v in [("sang", "sang_nay"), ("chieu", "chieu_nay"), ("hom nay", "hom_nay")]:
+        if k in t:
+            return v
     return None
 
 
 def doc_ky(t: str):
-    for k, v in [("tuan truoc", "tuan_truoc"), ("tuan nay", "tuan_nay"), ("thang truoc", "thang_truoc"),
-                 ("thang nay", "thang_nay"), ("nam nay", "nam_nay"), ("hom qua", "hom_qua"),
-                 ("sang", "sang_nay"), ("chieu", "chieu_nay"), ("hom nay", "hom_nay")]:
-        if k in t:
-            return v
-    return "hom_nay"
+    return doc_ky_ro(t) or "hom_nay"
 
 
 def doc_ngay(t: str):
