@@ -4,6 +4,7 @@
 - 297 hộ tổng hợp theo tháng để phân cụm (tổng cộng 300 hộ).
 """
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -50,10 +51,25 @@ def che_ten(ten: str) -> str:
     return " ".join([p[0]] + [x[0] + "***" for x in p[1:-1]] + [p[-1][0] + "*" * (len(p[-1]) - 1)])
 
 
+_CAN_TEN = np.array([len(HO), len(LOT), len(TEN)])
+_HO_A = np.array(HO, dtype=object)
+_LOT_CHE = np.array([x[0] + "***" for x in LOT], dtype=object)
+_TEN_CHE = np.array([x[0] + "*" * (len(x) - 1) for x in TEN], dtype=object)
+
+
 def _ten_ngau_nhien(rng, n):
-    return [f"{rng.choice(HO)} {rng.choice(LOT)} {rng.choice(TEN)}" for _ in range(n)]
+    """n tên ngẫu nhiên, đã che (vd NGUYEN V*** A*).
+
+    Rút một lần cả mảng chỉ số: cho ra đúng chuỗi ngẫu nhiên như gọi rng.choice từng tên
+    (đã kiểm), nhưng nhanh hơn hàng chục lần.
+    """
+    if n == 0:
+        return np.empty(0, dtype=object)
+    i = rng.integers(0, np.tile(_CAN_TEN, n)).reshape(n, 3)
+    return _HO_A[i[:, 0]] + " " + _LOT_CHE[i[:, 1]] + " " + _TEN_CHE[i[:, 2]]
 
 
+@lru_cache(maxsize=None)
 def _ngay_tet(nam):
     return am_sang_duong(1, 1, nam)
 
@@ -113,7 +129,7 @@ def sinh_giao_dich(cfg: CauHinhDemo) -> pd.DataFrame:
     rng = np.random.default_rng(2026)
     bat_dau = {"lan": date(2025, 1, 1), "tam": date(2025, 1, 1), "hoa": cfg.hom_nay - timedelta(days=122)}
     gio_demo = cfg.gio_demo.hour + cfg.gio_demo.minute / 60
-    rec = []
+    khoi, rec = [], []
     for ma, d0 in bat_dau.items():
         d = d0
         while d <= cfg.hom_nay:
@@ -126,11 +142,11 @@ def sinh_giao_dich(cfg: CauHinhDemo) -> pd.DataFrame:
                 rows.append((9 + 41 / 60 + 12 / 3600, 120_000))
             names = _ten_ngau_nhien(rng, len(rows))
             khac_nh = rng.random(len(rows)) < 0.62
-            for (g, tien), nm, kh in zip(rows, names, khac_nh):
-                giay = int(round(g * 3600))
-                giay = min(giay, 23 * 3600 + 59 * 60)
-                tg = datetime.combine(d, time(giay // 3600, (giay % 3600) // 60, giay % 60))
-                rec.append((ma, tg, int(tien), che_ten(nm), "Ngân hàng khác" if kh else NGAN_HANG, "ban_hang"))
+            if rows:
+                g = np.array([r[0] for r in rows], dtype=float)
+                giay = np.minimum(np.rint(g * 3600), 23 * 3600 + 59 * 60).astype("int64")
+                khoi.append((ma, np.datetime64(d, "s") + giay.astype("timedelta64[s]"),
+                             np.array([r[1] for r in rows]).astype("int64"), names, khac_nh))
             d += timedelta(days=1)
     # Giao dịch có mã nội bộ (bị loại khỏi tổng kết)
     for ma, kv in KHOAN_VAY.items():
@@ -145,7 +161,15 @@ def sinh_giao_dich(cfg: CauHinhDemo) -> pd.DataFrame:
                         NGAN_HANG, "tu_chuyen"))
         rec.append((ma, datetime.combine(cfg.hom_nay - timedelta(days=9), time(14, 2)), 35_000,
                     "HOAN TIEN MA DS-88213", NGAN_HANG, "hoan_tien"))
-    df = pd.DataFrame(rec, columns=["ho", "thoi_gian", "so_tien", "nguoi_chuyen", "ngan_hang_gui", "loai"])
+    ban = pd.DataFrame({
+        "ho": np.concatenate([np.full(len(k[1]), k[0], dtype=object) for k in khoi]),
+        "thoi_gian": np.concatenate([k[1] for k in khoi]),
+        "so_tien": np.concatenate([k[2] for k in khoi]),
+        "nguoi_chuyen": np.concatenate([k[3] for k in khoi]),
+        "ngan_hang_gui": np.where(np.concatenate([k[4] for k in khoi]), "Ngân hàng khác", NGAN_HANG),
+        "loai": "ban_hang",
+    })
+    df = pd.concat([ban, pd.DataFrame(rec, columns=list(ban.columns))], ignore_index=True)
     cutoff = datetime.combine(cfg.hom_nay, cfg.gio_demo)
     df = df[df["thoi_gian"] <= cutoff]
     return df.sort_values(["ho", "thoi_gian"]).reset_index(drop=True)

@@ -65,14 +65,14 @@ def doc_bi_mat(ten):
     return (os.environ.get(ten) or "").strip() or None
 
 
-@st.cache_resource(show_spinner="Đang sinh dữ liệu giả lập…")  # chỉ đọc -> không cần sao chép mỗi lần chạy lại
+@st.cache_resource(show_spinner="Đang sinh dữ liệu giả lập…", max_entries=4)  # chỉ đọc -> không cần sao chép mỗi lần chạy lại
 def tai_du_lieu(hom_nay: date, gio_demo: time):
     gd = sinh_giao_dich(CauHinhDemo(hom_nay, gio_demo))
     ft, nh = sinh_ho_tong_hop(gd, hom_nay)
     return gd, ft, nh
 
 
-@st.cache_resource(show_spinner="Đang huấn luyện mô hình phân cụm…")
+@st.cache_resource(show_spinner="Đang huấn luyện mô hình phân cụm…", max_entries=4)
 def tai_cum(hom_nay: date, gio_demo: time):
     _, ft, nh = tai_du_lieu(hom_nay, gio_demo)
     return MoHinhCum(ft, nh)
@@ -88,7 +88,7 @@ def tai_ai(key, model):
     return GeminiAI(key, model or None)
 
 
-@st.cache_resource(show_spinner=False)
+@st.cache_resource(show_spinner=False, max_entries=4)
 def dung_bieu_do_cum(hom_nay: date, gio_demo: time):
     mo_hinh_cum = tai_cum(hom_nay, gio_demo)
     _, _, nh = tai_du_lieu(hom_nay, gio_demo)
