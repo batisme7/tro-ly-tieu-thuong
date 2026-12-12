@@ -65,7 +65,7 @@ def doc_bi_mat(ten):
     return (os.environ.get(ten) or "").strip() or None
 
 
-@st.cache_data(show_spinner="Đang sinh dữ liệu giả lập…")
+@st.cache_resource(show_spinner="Đang sinh dữ liệu giả lập…")  # chỉ đọc -> không cần sao chép mỗi lần chạy lại
 def tai_du_lieu(hom_nay: date, gio_demo: time):
     gd = sinh_giao_dich(CauHinhDemo(hom_nay, gio_demo))
     ft, nh = sinh_ho_tong_hop(gd, hom_nay)
@@ -86,6 +86,46 @@ def tai_bo_loc_kho():
 @st.cache_resource
 def tai_ai(key, model):
     return GeminiAI(key, model or None)
+
+
+@st.cache_resource(show_spinner=False)
+def dung_bieu_do_cum(hom_nay: date, gio_demo: time):
+    mo_hinh_cum = tai_cum(hom_nay, gio_demo)
+    _, _, nh = tai_du_lieu(hom_nay, gio_demo)
+    df = mo_hinh_cum.df.copy()
+    df["Nhóm"] = df["cum"].map(mo_hinh_cum.ten_cum)
+    df["Giá trị TB mỗi khoản (nghìn đồng)"] = df["gia_tb"] / 1000
+    df["Số khoản mỗi ngày"] = df["so_khoan_ngay"]
+    mau = alt.Scale(domain=["Nhiều đơn nhỏ", "Bán đều quanh năm", "Bán theo mùa"], range=["#2a7de1", "#f28e2b", "#14b8a6"])
+    nen = alt.Chart(df[~df["ho_mau"]]).mark_circle(size=40, opacity=0.6).encode(
+        x=alt.X("Giá trị TB mỗi khoản (nghìn đồng):Q", scale=alt.Scale(type="log")),
+        y=alt.Y("Số khoản mỗi ngày:Q", scale=alt.Scale(type="log")),
+        color=alt.Color("Nhóm:N", scale=mau), tooltip=["ten", "Nhóm", "xep_bang"])
+    mau_ho = df[df["ho_mau"]]
+    diem = alt.Chart(mau_ho).mark_point(size=220, filled=True, stroke="black", strokeWidth=1.5, shape="diamond").encode(
+        x="Giá trị TB mỗi khoản (nghìn đồng):Q", y="Số khoản mỗi ngày:Q", color=alt.Color("Nhóm:N", scale=mau),
+        tooltip=["ten", "Nhóm", "xep_bang"])
+    nhan = alt.Chart(mau_ho).mark_text(dx=12, dy=-12, align="left", fontWeight="bold").encode(
+        x="Giá trị TB mỗi khoản (nghìn đồng):Q", y="Số khoản mỗi ngày:Q", text="ten")
+    bd1 = (nen + diem + nhan).properties(height=380)
+
+    nc = mo_hinh_cum.nhip_cum.rename(columns=mo_hinh_cum.ten_cum).reset_index().melt("thang", var_name="Nhóm", value_name="Nhịp")
+    duong = alt.Chart(nc).mark_line(point=True).encode(x=alt.X("thang:O", title="Tháng"), y=alt.Y("Nhịp:Q", scale=alt.Scale(zero=False)),
+                                                        color=alt.Color("Nhóm:N", scale=mau))
+    lop = duong
+    hoa = nh[nh["ma"] == "hoa"].copy()
+    if len(hoa):
+        c_hoa = mo_hinh_cum.thong_tin_ho("hoa")["cum"]
+        nen_cum = mo_hinh_cum.nhip_cum[c_hoa].reindex(hoa["thang"]).values
+        hoa["Nhịp"] = hoa["nhip"] / hoa["nhip"].mean() * np.nanmean(nen_cum)
+        hoa["Nhóm"] = "Cô Hoa (hộ mới, quy về cùng mức)"
+        lop = duong + alt.Chart(hoa).mark_point(shape="diamond", size=140, filled=False, color="black", strokeWidth=2).encode(
+            x="thang:O", y="Nhịp:Q", tooltip=["ky", "Nhịp"])
+    bd2 = lop.properties(height=320)
+    tom = df.groupby("Nhóm").agg(so_ho=("ma", "count"), gia_tb=("gia_tb", "median"), so_khoan=("so_khoan_ngay", "median"),
+                                 cuoi_tuan=("ty_le_cuoi_tuan", "median"), mua_vu=("mua_vu", "median")).round(2)
+    tom.columns = ["Số hộ", "Giá trị TB mỗi khoản (đ, trung vị)", "Số khoản/ngày (trung vị)", "Tỷ lệ cuối tuần", "Độ mùa vụ"]
+    return bd1, bd2, tom
 
 
 def tai_ban_chep_demo():
@@ -330,40 +370,10 @@ with tab_cum:
     st.caption("4 đặc trưng đã chuẩn hóa: giá trị trung bình mỗi khoản tiền vào và số khoản mỗi ngày (thang log), tỷ lệ tiền vào cuối tuần so với ngày thường, "
                "độ mùa vụ (tháng cao nhất ÷ trung bình tháng, cần đủ 12 tháng). Hộ mới chưa đủ 12 tháng được xếp vào cụm có tâm gần nhất theo 3 đặc trưng đầu. "
                "Các kiểu hộ được sinh có chủ đích, nên dữ liệu chỉ dùng để kiểm chứng đường ống; khi triển khai phải huấn luyện lại trên dữ liệu lịch sử của ngân hàng.")
-    df = mo_hinh_cum.df.copy()
-    df["Nhóm"] = df["cum"].map(mo_hinh_cum.ten_cum)
-    df["Giá trị TB mỗi khoản (nghìn đồng)"] = df["gia_tb"] / 1000
-    df["Số khoản mỗi ngày"] = df["so_khoan_ngay"]
-    mau = alt.Scale(domain=["Nhiều đơn nhỏ", "Bán đều quanh năm", "Bán theo mùa"], range=["#2a7de1", "#f28e2b", "#14b8a6"])
-    nen = alt.Chart(df[~df["ho_mau"]]).mark_circle(size=40, opacity=0.6).encode(
-        x=alt.X("Giá trị TB mỗi khoản (nghìn đồng):Q", scale=alt.Scale(type="log")),
-        y=alt.Y("Số khoản mỗi ngày:Q", scale=alt.Scale(type="log")),
-        color=alt.Color("Nhóm:N", scale=mau), tooltip=["ten", "Nhóm", "xep_bang"])
-    mau_ho = df[df["ho_mau"]]
-    diem = alt.Chart(mau_ho).mark_point(size=220, filled=True, stroke="black", strokeWidth=1.5, shape="diamond").encode(
-        x="Giá trị TB mỗi khoản (nghìn đồng):Q", y="Số khoản mỗi ngày:Q", color=alt.Color("Nhóm:N", scale=mau),
-        tooltip=["ten", "Nhóm", "xep_bang"])
-    nhan = alt.Chart(mau_ho).mark_text(dx=12, dy=-12, align="left", fontWeight="bold").encode(
-        x="Giá trị TB mỗi khoản (nghìn đồng):Q", y="Số khoản mỗi ngày:Q", text="ten")
-    ve_bieu_do((nen + diem + nhan).properties(height=380))
-
+    bd1, bd2, tom = dung_bieu_do_cum(hom_nay, gio_demo)
+    ve_bieu_do(bd1)
     st.subheader("Nhịp tiền vào theo tháng của từng cụm (trung bình năm = 1)")
-    nc = mo_hinh_cum.nhip_cum.rename(columns=mo_hinh_cum.ten_cum).reset_index().melt("thang", var_name="Nhóm", value_name="Nhịp")
-    duong = alt.Chart(nc).mark_line(point=True).encode(x=alt.X("thang:O", title="Tháng"), y=alt.Y("Nhịp:Q", scale=alt.Scale(zero=False)),
-                                                        color=alt.Color("Nhóm:N", scale=mau))
-    lop = duong
-    hoa = nh[nh["ma"] == "hoa"].copy()
-    if len(hoa):
-        c_hoa = mo_hinh_cum.thong_tin_ho("hoa")["cum"]
-        nen_cum = mo_hinh_cum.nhip_cum[c_hoa].reindex(hoa["thang"]).values
-        hoa["Nhịp"] = hoa["nhip"] / hoa["nhip"].mean() * np.nanmean(nen_cum)
-        hoa["Nhóm"] = "Cô Hoa (hộ mới, quy về cùng mức)"
-        lop = duong + alt.Chart(hoa).mark_point(shape="diamond", size=140, filled=False, color="black", strokeWidth=2).encode(
-            x="thang:O", y="Nhịp:Q", tooltip=["ky", "Nhịp"])
-    ve_bieu_do(lop.properties(height=320))
-    tom = df.groupby("Nhóm").agg(so_ho=("ma", "count"), gia_tb=("gia_tb", "median"), so_khoan=("so_khoan_ngay", "median"),
-                                 cuoi_tuan=("ty_le_cuoi_tuan", "median"), mua_vu=("mua_vu", "median")).round(2)
-    tom.columns = ["Số hộ", "Giá trị TB mỗi khoản (đ, trung vị)", "Số khoản/ngày (trung vị)", "Tỷ lệ cuối tuần", "Độ mùa vụ"]
+    ve_bieu_do(bd2)
     st.dataframe(tom)
     for m in HO_MAU:
         t = mo_hinh_cum.thong_tin_ho(m)

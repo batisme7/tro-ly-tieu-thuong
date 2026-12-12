@@ -1,0 +1,11 @@
+# Khoa API va bi mat: KHONG BAO GIO dua len GitHub
+.streamlit/secrets.toml
+secrets.toml
+*.env
+.env
+
+# Rac cua Python
+__pycache__/
+*.pyc
+.venv/
+venv/
