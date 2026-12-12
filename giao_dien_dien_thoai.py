@@ -6,9 +6,9 @@ Không dùng logo, tên hay biểu tượng Zalo; "Ngân hàng Demo" là tên gi
 import hashlib
 import html
 import inspect
-import time as _time
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 
 def _ho_tro(ham, ten):
@@ -23,9 +23,27 @@ CO_TU_CUON = _ho_tro(st.container, "autoscroll")
 CO_HANG_NGANG = _ho_tro(st.container, "horizontal")
 CO_MIC = _ho_tro(st.chat_input, "accept_audio")
 
+# st.fragment: khi chat, chỉ khung chat chạy lại (không vẽ lại thanh bên, biểu đồ phân cụm, tab đo kiểm…)
+_MANH = getattr(st, "fragment", None) or (lambda f: f)
+
+
+def _chay_lai(ca_app=False):
+    """Chạy lại riêng khung chat nếu được; không được (lượt đang chạy toàn app) thì chạy lại cả app."""
+    if not ca_app:
+        try:
+            st.rerun(scope="fragment")
+        except (StreamlitAPIException, TypeError):
+            pass
+    st.rerun()
+
+
 XANH = "#1764e8"
 CSS = f"""
 <style>
+/* không làm mờ trang trong lúc đang chạy lại → bớt cảm giác giật */
+[data-stale="true"], .stale-element {{ opacity: 1 !important; transition: none !important; }}
+[data-testid="stStatusWidget"] {{ visibility: hidden; }}
+
 /* ---- khung máy ---- */
 .st-key-dt_khung {{
   max-width: 392px; margin: 4px auto 0; gap: 0 !important;
@@ -109,6 +127,8 @@ CSS = f"""
 }}
 .st-key-dt_nhap {{ background: #fff; padding: 6px 10px 16px; }}
 .st-key-dt_nhap [data-testid="stChatInput"] {{ border-radius: 22px; background: #f1f4f9; }}
+.st-key-dt_nhap [data-testid="stChatInput"]:focus-within,
+.st-key-dt_nhap [data-testid="stChatInput"] > div:focus-within {{ border-color: {XANH} !important; box-shadow: 0 0 0 1px {XANH}33 !important; }}
 
 /* ---- màn hình hẹp (mở bằng điện thoại): bỏ viền máy, khung chat tràn màn hình như app thật ---- */
 @media (max-width: 640px) {{
@@ -155,6 +175,20 @@ def _tin(vai: str):
     return khoi
 
 
+def _ve_tin(c, tin):
+    with _tin(tin["vai"]):
+        st.markdown(tin["noi_dung"])
+        if tin.get("am_thanh"):
+            st.audio(tin["am_thanh"])
+        if tin["vai"] == "assistant":
+            da_bam = tin.get("da_bam") or []
+            con_lai = [] if set(da_bam) & c.KHOA_TAT_CA else [n for n in tin.get("nut", []) if n["id"] not in da_bam]
+            if con_lai:
+                with _hang_nut(f"dt_hang_{tin['id']}"):
+                    for n in con_lai:
+                        st.button(n["nhan"], key=f"dt_nut_{tin['id']}_{n['id']}", on_click=_bam, args=(c, tin, n))
+
+
 def _hang_nut(key):
     if CO_HANG_NGANG:
         return st.container(horizontal=True, key=key, gap="small")
@@ -163,8 +197,39 @@ def _hang_nut(key):
 
 def ve_dien_thoai(c):
     """c: SimpleNamespace do app.py truyền vào (hàm xử lý + trạng thái), để dùng chung logic với giao diện gốc."""
-    ss = st.session_state
     st.markdown(CSS, unsafe_allow_html=True)
+    _khung_chat(c)
+
+
+# ---- callback: chạy TRƯỚC lượt vẽ, nên lượt vẽ đầu tiên đã có bong bóng của khách + "đang soạn tin" ----
+def _gui_cau(c, cau):
+    c.them_khach(cau)
+    st.session_state.dt_cho = dict(loai="chu", cau=cau)
+
+
+def _gui_o_nhap(c):
+    v = st.session_state.get("dt_o_nhap")
+    if v is None or st.session_state.get("dt_cho"):
+        return
+    chu = v if isinstance(v, str) else (v.get("text") or "")
+    am = None if isinstance(v, str) else v.get("audio")
+    if am is not None:
+        st.session_state.dt_cho = dict(loai="am_thanh", du_lieu=am.getvalue())
+    elif chu.strip():
+        _gui_cau(c, chu.strip())
+
+
+def _bam(c, tin, n):
+    c.bam_nut(tin, n)
+    if n["id"] == "xac_nhan_nhac":  # lời nhắc mới → thanh bên phải vẽ lại danh sách
+        st.session_state.dt_ca_app = True
+
+
+@_MANH
+def _khung_chat(c):
+    ss = st.session_state
+    if ss.pop("dt_ca_app", False):
+        st.rerun()  # chạy lại cả app một lần để thanh bên cập nhật
     cho = ss.get("dt_cho")  # tin đang chờ trả lời: hiện "đang soạn tin" rồi mới xử lý
 
     dt = _la_dien_thoai()
@@ -185,41 +250,51 @@ def ve_dien_thoai(c):
                 ds = c.ds_tin()
                 vi_tri_khach_cuoi = max((i for i, t in enumerate(ds) if t["vai"] == "user"), default=-1)
                 for i, tin in enumerate(ds):
-                    with _tin(tin["vai"]):
-                        st.markdown(tin["noi_dung"])
-                        if tin.get("am_thanh"):
-                            st.audio(tin["am_thanh"])
-                        if tin["vai"] == "assistant":
-                            da_bam = tin.get("da_bam") or []
-                            con_lai = [] if set(da_bam) & c.KHOA_TAT_CA else [
-                                n for n in tin.get("nut", []) if n["id"] not in da_bam]
-                            if con_lai:
-                                with _hang_nut(f"dt_hang_{tin['id']}"):
-                                    for n in con_lai:
-                                        if st.button(n["nhan"], key=f"dt_nut_{tin['id']}_{n['id']}"):
-                                            c.bam_nut(tin, n)
-                                            st.rerun()
+                    _ve_tin(c, tin)
                     if i == vi_tri_khach_cuoi and not cho:
                         st.markdown("<div class='dt-da-xem'>Đã xem</div>", unsafe_allow_html=True)
                 if cho:
-                    if cho["loai"] == "am_thanh":
-                        with _tin("user"):
-                            st.markdown("🎙️ _Tin thoại_")
-                    with _tin("assistant"):
-                        st.markdown("<span class='dt-go'><i></i><i></i><i></i></span>", unsafe_allow_html=True)
+                    # Cùng một lượt: hiện "đang soạn tin" → xử lý → thay bằng câu trả lời. Không cần chạy lại
+                    # (mỗi lần chạy lại tốn thêm ~0,1 s đi vòng qua trình duyệt).
+                    o = st.empty()
+                    with o.container():
+                        if cho["loai"] == "am_thanh":
+                            with _tin("user"):
+                                st.markdown("🎙️ _Tin thoại_")
+                        with _tin("assistant"):
+                            st.markdown("<span class='dt-go'><i></i><i></i><i></i></span>", unsafe_allow_html=True)
+                    n_truoc = len(ds)
+                    so_nhac = len(ss.trang_thai.get(c.ma, {}).get("nhac", []))
+                    try:
+                        if cho["loai"] == "am_thanh":
+                            c.xu_ly_am_thanh(cho["du_lieu"], None)
+                        else:
+                            c.xu_ly_chu(cho["cau"])
+                    finally:
+                        ss.dt_cho = None
+                    cho = None
+                    ds = c.ds_tin()
+                    with o.container():
+                        moi = ds[n_truoc:]
+                        for j, tin in enumerate(moi):
+                            if j == 0 and tin["vai"] == "assistant":
+                                st.markdown("<div class='dt-da-xem'>Đã xem</div>", unsafe_allow_html=True)
+                            _ve_tin(c, tin)
+                            if tin["vai"] == "user" and j + 1 < len(moi) and moi[j + 1]["vai"] == "assistant":
+                                st.markdown("<div class='dt-da-xem'>Đã xem</div>", unsafe_allow_html=True)
+                    # danh sách lời nhắc đổi (vd khách nhắn "hủy nhắc") → thanh bên cần vẽ lại (làm ở cuối lượt)
+                    if len(ss.trang_thai.get(c.ma, {}).get("nhac", [])) != so_nhac:
+                        ss.dt_ca_app = True
 
             with _hang_nut("dt_goi_y"):
                 for j, cau in enumerate(c.cau_goi_y):
-                    if st.button(cau, key=f"dt_goi_y_{c.ma}_{j}", disabled=bool(cho)):
-                        c.them_khach(cau)
-                        ss.dt_cho = dict(loai="chu", cau=cau)
-                        st.rerun()
+                    st.button(cau, key=f"dt_goi_y_{c.ma}_{j}", disabled=bool(cho), on_click=_gui_cau, args=(c, cau))
 
             with st.container(key="dt_nhap"):
-                tham_so = dict(key="dt_o_nhap", disabled=bool(cho))
+                tham_so = dict(key="dt_o_nhap", disabled=bool(cho), on_submit=_gui_o_nhap, args=(c,))
                 if CO_MIC:
                     tham_so["accept_audio"] = True
-                gui = st.chat_input("Nhắn tin", **tham_so)
+                st.chat_input("Nhắn tin", **tham_so)
         st.markdown(
             "<div class='dt-chu-thich'>Mô phỏng giao diện chat trên điện thoại – bản mẫu chưa kết nối Zalo OA.<br>"
             "“Ngân hàng Demo” là tên giả định, dữ liệu 100% giả lập.</div>", unsafe_allow_html=True)
@@ -227,28 +302,7 @@ def ve_dien_thoai(c):
     with phai:
         _bang_bgk(c, ds, dt)
 
-    if gui and not cho:
-        chu = gui if isinstance(gui, str) else (gui.get("text") or "")
-        am = None if isinstance(gui, str) else gui.get("audio")
-        if am is not None:
-            ss.dt_cho = dict(loai="am_thanh", du_lieu=am.getvalue())
-        elif chu.strip():
-            c.them_khach(chu.strip())
-            ss.dt_cho = dict(loai="chu", cau=chu.strip())
-        st.rerun()
-
-    if cho:  # giao diện đã vẽ xong (có "đang soạn tin") → giờ mới xử lý
-        t0 = _time.time()
-        try:
-            if cho["loai"] == "am_thanh":
-                c.xu_ly_am_thanh(cho["du_lieu"], None)
-            else:
-                c.xu_ly_chu(cho["cau"])
-        finally:
-            ss.dt_cho = None
-        con = 0.45 - (_time.time() - t0)  # để dấu "đang soạn tin" kịp hiện, không chớp tắt
-        if con > 0:
-            _time.sleep(con)
+    if ss.pop("dt_ca_app", False):
         st.rerun()
 
 
@@ -270,12 +324,16 @@ def _bang_bgk(c, ds, dt=False):
             with st.container(border=True):
                 c.ve_vet(cuoi["vet"], True)
             if len(tin_bot) > 1:
-                with st.expander(f"Các tin trước ({len(tin_bot) - 1})"):
-                    for t in reversed(tin_bot[:-1]):
-                        tom = t["noi_dung"].replace("\n", " ")
-                        st.markdown(f"**↳ {tom[:70]}{'…' if len(tom) > 70 else ''}**")
-                        c.ve_vet(t["vet"])
-                        st.divider()
+                # chỉ vẽ các bước của MỘT tin được chọn (vẽ hết mọi tin cũ làm app chậm dần khi chat dài)
+                with st.expander(f"Xem các bước của tin trước ({len(tin_bot) - 1})"):
+                    cu = list(reversed(tin_bot[:-1]))
+                    def _nhan(i):
+                        tom = cu[i]["noi_dung"].replace("\n", " ").replace("*", "")
+                        return tom[:60] + ("…" if len(tom) > 60 else "")
+                    chon = st.selectbox("Chọn tin trả lời", range(len(cu)), format_func=_nhan,
+                                        key=f"dt_chon_vet_{c.ma}", label_visibility="collapsed")
+                    if chon is not None and chon < len(cu):
+                        c.ve_vet(cu[chon]["vet"])
         else:
             st.info("Gửi một câu hỏi trên điện thoại để xem từng bước xử lý: ý định, tham số, hàm được gọi, kết quả, kiểm tra tự động.")
     else:
@@ -287,4 +345,4 @@ def _bang_bgk(c, ds, dt=False):
         if f is not None and st.button("Gửi tin thoại này", key=f"dt_gui_file_{c.ma}"):
             st.session_state.am_thanh_da_xu_ly.discard(hashlib.sha1(f.getvalue()).hexdigest())
             c.xu_ly_am_thanh(f.getvalue(), f.name)
-            st.rerun()
+            _chay_lai()
