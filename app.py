@@ -129,7 +129,13 @@ with st.sidebar:
     if du_phong:
         st.warning("Đang ở chế độ dự phòng: không gọi AI.")
     elif ai:
-        st.success("AI: Gemini đã kết nối" + (f" ({ai.model_dang_dung})" if ai.model_dang_dung else ""))
+        if ai.model_dang_dung:
+            st.success(f"AI: Gemini đang chạy ({ai.model_dang_dung})")
+        else:
+            st.info("AI: đã có khóa Gemini – bấm nút dưới để kiểm tra")
+        if st.button("🔌 Kiểm tra kết nối AI"):
+            ok, mo_ta = ai.kiem_tra()
+            (st.success if ok else st.error)(("✅ " if ok else "❌ ") + mo_ta)
     else:
         st.warning("Chưa có GEMINI_API_KEY trong Secrets → đang dùng bộ dự phòng.")
     if st.button("🔄 Bắt đầu lại hội thoại"):

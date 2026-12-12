@@ -81,7 +81,9 @@ class GeminiAI:
         from google.genai import types
         self.types = types
         self.client = genai.Client(api_key=api_key)
-        self.cac_model = [model] if model else ["gemini-flash-latest", "gemini-2.5-flash"]
+        self.cac_model = [model] if model else ["gemini-flash-latest", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
+        self.da_tim_model = False
+        self.loi_theo_model = {}
         self.cach_suy_nghi = [dict(thinking_budget=0), dict(thinking_level="low"), None]  # thử lần lượt
         self.bo_nho = {}
         self.model_dang_dung = None
@@ -98,8 +100,43 @@ class GeminiAI:
                 self.cach_suy_nghi.pop(0)
         return self.types.GenerateContentConfig(**kw)
 
+    def tim_model(self):
+        """Hỏi Google danh sách mô hình đang mở cho khóa này, ưu tiên bản Flash mới nhất (không phải lite)."""
+        ds = []
+        try:
+            for m in self.client.models.list():
+                ten = (getattr(m, "name", "") or "").split("/")[-1]
+                hd = getattr(m, "supported_actions", None)
+                if "flash" not in ten or (hd and "generateContent" not in hd):
+                    continue
+                if re.search(r"tts|image|live|audio|embed|thinking|computer", ten):
+                    continue
+                ds.append(ten)
+        except Exception as e:  # noqa: BLE001
+            self.loi_theo_model["(danh sách mô hình)"] = str(e)[:150]
+            return []
+
+        def khoa(t):
+            v = re.search(r"(\d+(?:\.\d+)?)", t)
+            return (re.search(r"preview|exp", t) is None, float(v.group(1)) if v else 0.0, "lite" not in t, "latest" not in t)
+        return sorted(set(ds), key=khoa, reverse=True)
+
     def _goi(self, noi_dung, he_thong, json_mode=True, cho_toi_da=8.0):
-        """Gọi mô hình; tự chờ rồi thử lại khi bị giới hạn lượt gọi hoặc máy chủ bận."""
+        """Gọi mô hình; tự chờ rồi thử lại khi bị giới hạn lượt gọi hoặc máy chủ bận;
+        nếu mọi tên mô hình đều không dùng được thì tự hỏi Google danh sách mô hình hiện có."""
+        try:
+            return self._goi_ds(noi_dung, he_thong, json_mode, cho_toi_da)
+        except LoiAI as e:
+            if self.da_tim_model or "không dùng được" not in str(e):
+                raise
+            self.da_tim_model = True
+            moi = [m for m in self.tim_model() if m not in self.loi_theo_model]
+            if not moi:
+                raise
+            self.cac_model = moi[:4]
+            return self._goi_ds(noi_dung, he_thong, json_mode, cho_toi_da)
+
+    def _goi_ds(self, noi_dung, he_thong, json_mode=True, cho_toi_da=8.0):
         loi_cuoi = None
         bat_dau = time.time()
         for m in list(self.cac_model):
@@ -119,7 +156,8 @@ class GeminiAI:
                     if self.cach_suy_nghi[0] is not None and re.search(r"thinking|budget|level", msg, re.I):
                         self.cach_suy_nghi.pop(0)
                         continue
-                    if re.search(r"404|NOT_FOUND|not found|is not supported", msg):
+                    if re.search(r"404|NOT_FOUND|not found|is not supported|no longer available", msg, re.I):
+                        self.loi_theo_model[m] = msg[:150]
                         break  # thử model dự phòng kế tiếp
                     if re.search(r"429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|500|INTERNAL|DEADLINE|overloaded", msg, re.I):
                         cho = min(2 * (2 ** lan), 20)
@@ -129,7 +167,18 @@ class GeminiAI:
                         lan += 1
                         continue
                     raise LoiAI(msg[:300]) from e
-        raise LoiAI(str(loi_cuoi)[:300] if loi_cuoi else "Không gọi được mô hình")
+        tom_tat = "; ".join(f"{k}: {v[:70]}" for k, v in self.loi_theo_model.items())
+        raise LoiAI("Các mô hình không dùng được – " + (tom_tat or str(loi_cuoi)[:200]))
+
+    def kiem_tra(self):
+        """Gọi thử 1 câu ngắn. Trả (thành công?, mô tả)."""
+        try:
+            self.bo_nho.pop(("yd", "chào em"), None)
+            t0 = time.time()
+            self.hieu_y_dinh("chào em", cho_toi_da=15)
+            return True, f"Đang dùng mô hình {self.model_dang_dung} ({int((time.time() - t0) * 1000)} ms)"
+        except Exception as e:  # noqa: BLE001
+            return False, str(e)[:400]
 
     def chep_loi(self, du_lieu: bytes, mime: str, cho_toi_da=8.0):
         khoa = ("stt", hashlib.sha1(du_lieu).hexdigest())
